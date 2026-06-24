@@ -48,6 +48,19 @@ type heartbeatReq struct {
 	Signature []byte           `json:"signature"`
 }
 
+type PollTasksResp struct {
+	TaskID  string               `json:"task_id"`
+	Command shared.SignedCommand `json:"command"`
+}
+
+type AgentResultReq struct {
+	Cert      shared.AgentCert     `json:"cert"`
+	Timestamp int64                `json:"timestamp"`
+	TaskID    string               `json:"task_id"`
+	Result    shared.CommandResult `json:"result"`
+	Signature []byte               `json:"signature"`
+}
+
 // Client talks to the backend.
 type Client struct {
 	Backend string
@@ -92,6 +105,39 @@ func (c *Client) Heartbeat(ctx context.Context, id *Identity) error {
 	return c.postJSON(ctx, "/api/agent/heartbeat", heartbeatReq{Cert: id.Cert, Timestamp: ts, Signature: sig}, nil)
 }
 
+// PollTasks polls the backend for pending signed commands.
+func (c *Client) PollTasks(ctx context.Context, id *Identity) (*PollTasksResp, error) {
+	ts := time.Now().Unix()
+	payload := []byte(fmt.Sprintf("poll-tasks|%s|%d", id.AgentID, ts))
+	sig := ed25519.Sign(ed25519.PrivateKey(id.PrivateKey), payload)
+
+	var resp PollTasksResp
+	err := c.postJSON(ctx, "/api/agent/tasks/poll", heartbeatReq{Cert: id.Cert, Timestamp: ts, Signature: sig}, &resp)
+	if err != nil {
+		return nil, err
+	}
+	if resp.TaskID == "" {
+		return nil, nil
+	}
+	return &resp, nil
+}
+
+// SubmitResult sends the CommandResult for a finished task to the backend.
+func (c *Client) SubmitResult(ctx context.Context, id *Identity, taskID string, result shared.CommandResult) error {
+	ts := time.Now().Unix()
+	payload := []byte(fmt.Sprintf("task-result|%s|%d|%s|%d", id.AgentID, ts, taskID, result.ExitCode))
+	sig := ed25519.Sign(ed25519.PrivateKey(id.PrivateKey), payload)
+
+	req := AgentResultReq{
+		Cert:      id.Cert,
+		Timestamp: ts,
+		TaskID:    taskID,
+		Result:    result,
+		Signature: sig,
+	}
+	return c.postJSON(ctx, "/api/agent/tasks/result", req, nil)
+}
+
 // postJSON posts body and, if out != nil, decodes the JSON response into it.
 func (c *Client) postJSON(ctx context.Context, path string, body, out any) error {
 	buf, err := json.Marshal(body)
@@ -113,6 +159,9 @@ func (c *Client) postJSON(ctx context.Context, path string, body, out any) error
 	data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return fmt.Errorf("%s -> HTTP %d: %s", path, resp.StatusCode, bytes.TrimSpace(data))
+	}
+	if resp.StatusCode == http.StatusNoContent || len(bytes.TrimSpace(data)) == 0 {
+		return nil
 	}
 	if out != nil {
 		return json.Unmarshal(data, out)

@@ -44,6 +44,8 @@ func run(args []string, stdin io.Reader, stdout io.Writer) error {
 		return cmdEnroll(args[1:])
 	case "heartbeat":
 		return cmdHeartbeat(args[1:])
+	case "listen":
+		return cmdListen(args[1:])
 	case "run":
 		// handled below
 	default:
@@ -135,11 +137,14 @@ Usage:
   agent run [--timeout N]                 Read the command from stdin.
   agent enroll --backend URL --token T   Enroll this server, save its identity.
   agent heartbeat [--once]               Send heartbeats so it shows healthy.
+  agent listen [--poll T]                Listen for signed commands from backend.
 
 Examples:
   agent run df -h
   agent run --timeout 1 "sleep 5"
   agent enroll --backend http://localhost:8080 --token <token>
   agent heartbeat
+  agent listen
+
 `)
 }
